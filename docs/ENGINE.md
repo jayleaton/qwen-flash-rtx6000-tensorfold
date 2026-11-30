@@ -45,6 +45,8 @@ the tool-call grammars through it.
 | 0088 | Jay Leaton | the merge resolutions where 0077-0083 and 0084-0087 met (the n-gram gather as a `Gather.Run` in the chunk's steps, the environment test's counts) |
 | 0089-0090 | Jay Leaton | re-pins of the seven Flash Next CUDA sources the gradient test hashes; the engine CHANGELOG |
 | 0091-0093 | Jay Leaton | `TF_FLASHNEXT_PLE_EARLY` at `--tp 2`: rank 1 restarts a served window's rolled history (a lone stream's reply could change), with a host test; its notes |
+| 0094 | Jay Leaton | `flashnext-snap-host` passes `keptBytes` and prepares the whole span: the host test builds again |
+| 0095-0099 | Jay Leaton | `TF_FLASHNEXT_GDN_WY` (v3.1) at `--tp 2` (half-head `fn_gdn_wy_front_h8`, `pl3_h8`, `rec3_h8`) and `--pp 2`; rank 1 told which passes are prompts; repeated prompts resume on its 64-row grid; fixture re-pins (off) |
 
 Stack E's binary came from merges of these branches; 0001-0046 replay that work in order onto the pin, and 0046 carries
 what the merges resolved, so its tree is byte-identical. 0047-0076 are the measured binary's own linear history on top
@@ -101,6 +103,15 @@ Each is off by default in the engine; the cache under `--pp 2` follows `--prompt
 (`--prompt-cache-gib 0` turns it off). `tp2-fast`, `agent-tp2` and `stack-e` launch exactly as on the 0076 tree.
 
 ## Checks run on the measured tree
+
+For 0099 (`0d156205b726`):
+- `scripts/fetch-engine.sh cuda DIR` from the GitHub pin: `TensorFold 3661a4281 + cuda:0099, tree
+  0d156205b7260412c8841d567be45b99385e6ad6`.
+- On that tree: the sm_120 build, `zig build test-cuda-host`, `zig fmt --check`, `git diff --check` and `pr_check`
+  against 0093's tree (0 errors; lean 168 against 168, 0 new); the WY DeltaNet contract on the GPU, 7 kernels pass,
+  the half-head forms and a 31-row shape included.
+- On the GPU: the switch off against 0093 and the switch on, A B B A
+  ([PERFORMANCE](PERFORMANCE.md#patches-0094-0099-tf_flashnext_gdn_wy-2026-11-30)).
 
 For 0093 (`4c9476f45d0d`):
 - `scripts/fetch-engine.sh cuda DIR` from the GitHub pin, and from a local checkout: `TensorFold 3661a4281 + cuda:0093,

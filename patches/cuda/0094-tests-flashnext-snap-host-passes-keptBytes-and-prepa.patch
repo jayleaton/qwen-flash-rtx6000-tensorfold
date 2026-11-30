@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jay Leaton <58495321+jayleaton@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 18:47:48 +0000
+Subject: [PATCH 94/99] tests: flashnext-snap-host passes keptBytes and prepare
+ their whole span
+
+The pipeline-stage span argument the snap helpers took on left this CUDA test's two calls a
+parameter short, so compile-cuda-tests failed at the base. It now passes .whole, the span
+snap.bytes uses; the test's sizes and checks are as before.
+---
+ zig/tests/cuda/flashnext_snap_host_tests.zig | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/zig/tests/cuda/flashnext_snap_host_tests.zig b/zig/tests/cuda/flashnext_snap_host_tests.zig
+index fc4f0e2..f1865fd 100644
+--- a/zig/tests/cuda/flashnext_snap_host_tests.zig
++++ b/zig/tests/cuda/flashnext_snap_host_tests.zig
+@@ -20,7 +20,7 @@ pub fn run(gpu: check.Gpu) !void {
+ 
+ fn one(gpu: check.Gpu, at: usize, spares: ?*cuda.HostSpares) !bool {
+     const host = spares != null;
+-    const reused = if (spares) |x| x.fits(snap.keptBytes(at, true, .full, true)) else false;
++    const reused = if (spares) |x| x.fits(snap.keptBytes(at, true, .full, .whole, true)) else false;
+     const d = gpu.d;
+     const n = snap.bytes(at, true, .full);
+     const want = try gpu.gpa.alloc(u8, n);
+@@ -34,7 +34,7 @@ fn one(gpu: check.Gpu, at: usize, spares: ?*cuda.HostSpares) !bool {
+     var stream = try cuda.Stream.init(d, true);
+     defer stream.deinit();
+     const t0 = check.now(gpu.io);
+-    const st = try snap.prepare(gpu.gpa, d, spares, at, .{ 0, 0 }, true, .full);
++    const st = try snap.prepare(gpu.gpa, d, spares, at, .{ 0, 0 }, true, .full, .whole);
+     const t1 = check.now(gpu.io);
+     try check.expect((st.host != null) == host, "state at {d}: placed {s}", .{ at, if (st.host != null) "on host" else "on device" });
+     try d.check(d.api.cuMemcpyDtoDAsync_v2(st.buf.ptr, src.ptr, n, stream.handle), "save copy");

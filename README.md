@@ -158,7 +158,7 @@ U=https://github.com/jayleaton/qwen-flash-rtx6000-tensorfold/releases/download/r
 curl -fLO "$U/$T-linux-x86_64.tar.gz" -fLO "$U/$T-linux-x86_64.tar.gz.sha256"
 sha256sum -c "$T-linux-x86_64.tar.gz.sha256" && tar -xzf "$T-linux-x86_64.tar.gz" && mv "$T" engine
 
-# or build it: pin + patches 0001-0093, tree checked, sm_120 server + libtfgrammar
+# or build it: pin + patches 0001-0099, tree checked, sm_120 server + libtfgrammar
 scripts/build-engine.sh engine
 ```
 

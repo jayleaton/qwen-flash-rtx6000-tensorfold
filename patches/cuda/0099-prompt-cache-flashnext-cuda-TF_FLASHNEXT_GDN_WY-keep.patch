@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jay Leaton <58495321+jayleaton@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:19:08 +0000
+Subject: [PATCH 99/99] prompt cache, flashnext cuda: TF_FLASHNEXT_GDN_WY keeps
+ repeated prompts on its grid
+
+Under the switch Flash Next plans its marks on WY's 64-row grid, and a planned family kept no
+repeat mark, so a repeated raw prompt resumed at 0. Rules.repeat_planned (set only where a
+family's snapGrid applies) lets the repeat mark through; the mark loop already snaps planned marks
+to a grid start, so it adds no cut there (as the one-GPU series' 67557f1db, scoped to the switch:
+other planned families keep none).
+
+With TF_FLASHNEXT_PROMPT_OVERLAP, half B now starts on the same grid under the switch (a few
+rows shorter where a pass's rows are not a multiple of 64), so a pass resumed at a grid start
+chunks its rows as the fresh pass did. The WY contract adds a 31-row served shape.
+
+Unset, the rules, the halves and the cache are as before.
+---
+ zig/src/core/prompt_cache.zig                 |  2 +-
+ zig/src/core/prompt_cache_repeat_test.zig     | 22 +++++++++++++++++++
+ zig/src/core/prompt_rules.zig                 |  2 ++
+ .../flashnext/cuda_prompt_overlap.zig         | 16 +++++++++++++-
+ zig/src/native/cuda_snaps.zig                 |  1 +
+ zig/tests/cuda/contract_flashnext_wy.zig      |  3 ++-
+ 6 files changed, 43 insertions(+), 3 deletions(-)
+
+diff --git a/zig/src/core/prompt_cache.zig b/zig/src/core/prompt_cache.zig
+index 6e776cb..d84e6c0 100644
+--- a/zig/src/core/prompt_cache.zig
++++ b/zig/src/core/prompt_cache.zig
+@@ -428,7 +428,7 @@ pub const Store = struct {
+         defer want.deinit(a);
+         // a warm pass (its history the whole prompt) keeps where a state can be keyed, its lookahead before the end
+         const warm_pass = s.rules.warm != .off and history_len == prompt.len and s.rules.lookahead > 0;
+-        const repeat_at = s.repeat_log.mark(s.rules.repeat_min, prompt, from, s.rules.lookahead, s.rules.planned);
++        const repeat_at = s.repeat_log.mark(s.rules.repeat_min, prompt, from, s.rules.lookahead, s.rules.planned and !s.rules.repeat_planned);
+         const history: u32 = if (warm_pass) @intCast(prompt.len -| s.rules.lookahead) else if (history_len == 0) repeat_at else history_len;
+         try want.append(a, if (short) cuts.chunkEnd(s.rules.chunk, from, history, prompt.len, starts, spans) else history);
+         if (rewind > 0 and s.active_rewind_at == rewind) try want.append(a, rewind);
+diff --git a/zig/src/core/prompt_cache_repeat_test.zig b/zig/src/core/prompt_cache_repeat_test.zig
+index e595b8e..04527db 100644
+--- a/zig/src/core/prompt_cache_repeat_test.zig
++++ b/zig/src/core/prompt_cache_repeat_test.zig
+@@ -35,3 +35,25 @@ test "repeat cache: first computes, second keeps, third resumes with identical s
+     const chat = try store.marks(arena.allocator(), &prompt, 0, 12, &.{}, &.{}, &.{});
+     try std.testing.expectEqualSlices(u32, &.{12}, chat);
+ }
++
++test "repeat cache: a planned family's repeat keeps at its grid start and resumes there, only when it opts in" {
++    const a = std.testing.allocator;
++    var arena = std.heap.ArenaAllocator.init(a);
++    defer arena.deinit();
++    var f: fake.Fake = .{ .gpa = a };
++    var store = pc.Store.init(a, f.snapshots(), .{ .repeat_min = 16, .min_prompt = 0, .lookahead = 1, .planned = true, .grid = 8 }, 1024);
++    defer store.deinit();
++    var prompt: [20]u32 = undefined;
++    for (&prompt, 0..) |*token, i| token.* = @intCast(i + 1);
++    const want = f.pass(&store, &prompt, try store.begin(arena.allocator(), &prompt, 0, &.{}, &.{}, null, &.{}));
++    store.repeat_log.note(a, store.rules.repeat_min, &prompt);
++    const plain = try store.begin(arena.allocator(), &prompt, 0, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(usize, 0), plain.marks.len);
++    store.rules.repeat_planned = true;
++    const second = try store.begin(arena.allocator(), &prompt, 0, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqualSlices(u32, &.{16}, second.marks);
++    try std.testing.expectEqual(want, f.pass(&store, &prompt, second));
++    const third = try store.begin(arena.allocator(), &prompt, 0, &.{}, &.{}, null, &.{});
++    try std.testing.expectEqual(@as(u32, 16), third.from);
++    try std.testing.expectEqual(want, f.pass(&store, &prompt, third));
++}
+diff --git a/zig/src/core/prompt_rules.zig b/zig/src/core/prompt_rules.zig
+index e999872..3c65003 100644
+--- a/zig/src/core/prompt_rules.zig
++++ b/zig/src/core/prompt_rules.zig
+@@ -26,6 +26,8 @@ pub const Rules = struct {
+     tail: bool = false,
+     /// Repeated raw prompts keep near their end; only families that allow any-row cuts opt in (0: off).
+     repeat_min: u32 = 0,
++    /// A planned family's repeats keep too, at the chunk start the mark loop snaps them to (false: planned keep none).
++    repeat_planned: bool = false,
+     /// Image and keyed prompts also count as repeats, under the key lookups and saves use (false: raw prompts only).
+     repeat_keyed: bool = false,
+     /// Keep one before where the prompt parts from the one it resumed (a miss: the longest kept one), however near.
+diff --git a/zig/src/families/flashnext/cuda_prompt_overlap.zig b/zig/src/families/flashnext/cuda_prompt_overlap.zig
+index 44a5df7..b457638 100644
+--- a/zig/src/families/flashnext/cuda_prompt_overlap.zig
++++ b/zig/src/families/flashnext/cuda_prompt_overlap.zig
+@@ -59,6 +59,12 @@ pub fn rowsB(n: usize) usize {
+     return n / 2 / parts.att_rows * parts.att_rows;
+ }
+ 
++/// With TF_FLASHNEXT_GDN_WY, half B a few rows shorter so it starts on WY's 64-row chunk grid, as a resumed pass does.
++pub fn onGrid(nb: usize, n: usize, wy: bool) usize {
++    if (!wy or nb == 0) return nb;
++    return nb -| (64 - (n - nb) % 64) % 64;
++}
++
+ /// At load, after the engine's scratch: the pair's stream, events and half B's scratch, where the switch applies.
+ pub fn reserve(e: anytype) !void {
+     on = try enabled();
+@@ -100,7 +106,7 @@ pub fn forward(e: anytype, p: anytype, seq: anytype, ids: []const u32, hooks: pa
+         p.hooks.logits = if (last) hooks.logits else .none;
+         p.hooks.streams = if (hooks.streams != 0) hooks.streams + at * wt.wide * 2 else 0;
+         const logits_host = if (last and hooks.logits != .none and hooks.host_logits) seq.logits else null;
+-        const nb = @min(rowsB(n), pair.scratch.cap);
++        const nb = onGrid(@min(rowsB(n), pair.scratch.cap), n, e.batch_k.forms.gdn_wy);
+         if (n < min_rows or nb == 0) {
+             try p.chunk(ids[at..][0..n], seq.fed + at, logits_host);
+         } else try halves(p, pair, ids[at..][0..n], seq.fed + at, n - nb, logits_host);
+@@ -153,6 +159,14 @@ fn halves(p: anytype, pair: *Pair, ids: []const u32, pos0: usize, na: usize, log
+     }
+ }
+ 
++test "with WY half A ends on the 64-row grid: B gives up the rows past it; without WY, B as before" {
++    try std.testing.expectEqual(@as(usize, 4096), onGrid(rowsB(8192), 8192, true));
++    try std.testing.expectEqual(@as(usize, 1280 - 8), onGrid(rowsB(3000), 3000, true));
++    try std.testing.expectEqual(@as(usize, 0), (3000 - onGrid(rowsB(3000), 3000, true)) % 64);
++    try std.testing.expectEqual(@as(usize, 1280), onGrid(rowsB(3000), 3000, false));
++    try std.testing.expectEqual(@as(usize, 0), onGrid(0, 511, true));
++}
++
+ test "half B takes whole attention blocks of half the rows, half A the rest" {
+     try std.testing.expectEqual(@as(usize, 4096), rowsB(8192));
+     try std.testing.expectEqual(@as(usize, 1024), rowsB(2048));
+diff --git a/zig/src/native/cuda_snaps.zig b/zig/src/native/cuda_snaps.zig
+index 2fd8da4..103dc5c 100644
+--- a/zig/src/native/cuda_snaps.zig
++++ b/zig/src/native/cuda_snaps.zig
+@@ -21,6 +21,7 @@ pub fn cacheRules(comptime F: type) api.prompt_cache.Rules {
+     if (@hasDecl(F, "snapGrid")) if (F.snapGrid()) |g| { // a grid only some of the family's switches need
+         rules.planned = true;
+         rules.grid = g;
++        rules.repeat_planned = true; // a repeated prompt keeps at its last grid start
+     };
+     return rules;
+ }
+diff --git a/zig/tests/cuda/contract_flashnext_wy.zig b/zig/tests/cuda/contract_flashnext_wy.zig
+index 82159fb..65597c7 100644
+--- a/zig/tests/cuda/contract_flashnext_wy.zig
++++ b/zig/tests/cuda/contract_flashnext_wy.zig
+@@ -53,8 +53,9 @@ fn noSums(_: c.Shape) usize {
+     return 0;
+ }
+ 
+-fn served(comptime h: Heads) [3]c.Shape {
++fn served(comptime h: Heads) [4]c.Shape {
+     return .{
++        .{ .rows = 31, .n = h.nv * dv, .k = dk }, // a short chat prompt's pass: one partial chunk
+         .{ .rows = 64, .n = h.nv * dv, .k = dk },
+         .{ .rows = parts.default_chunk, .n = h.nv * dv, .k = dk },
+         .{ .rows = parts.max_chunk, .n = h.nv * dv, .k = dk },

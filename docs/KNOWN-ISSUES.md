@@ -48,6 +48,10 @@ full peer-to-peer bandwidth is the next measurement.
 
 ## Switches in the series that no profile uses
 
+- `TF_FLASHNEXT_GDN_WY` (0094-0099) runs the prompt's DeltaNet chain in the wide WY form: prefill +3.5% at
+  `tp2-overlap` and +10-11% at `pp2-prefill`, but one stream decodes 5% slower over 16 prompts, because the changed
+  prompt state accepts fewer drafted tokens ([PERFORMANCE](PERFORMANCE.md#patches-0094-0099-tf_flashnext_gdn_wy-2026-11-30)).
+  Off.
 - `TF_FLASHNEXT_OUTPROJ_KSPLIT` (0076) cuts the out projections by input columns and adds the two partials once.
   The sums differ from whole dot products, so the tokens change: +11% code at one stream, 54% of a code reply matches
   RC-tp2's, quality 214/228 against 213/228. Off.
