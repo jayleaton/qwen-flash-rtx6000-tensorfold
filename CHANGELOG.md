@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased: patches 0094-0099
+
+- **Engine:** patches 0094-0099 on the same pin, tree `0d156205b726`. They add `TF_FLASHNEXT_GDN_WY`, the 1x recipe's
+  wide WY DeltaNet prompt chain (v3.1), at `--tp 2` (each rank's half of the heads) and `--pp 2`. It is off by default
+  and no profile sets it ([KNOWN-ISSUES](docs/KNOWN-ISSUES.md#switches-in-the-series-that-no-profile-uses)).
+  - 0094 fixes a host test that no longer built on 0093's tree.
+  - With the switch on, rank 1 learns which passes are prompts (0097), and a repeated prompt resumes on the switch's
+    64-row grid (0099).
+  - With the switch off, the 0099 server's tokens equal 0093's at `tp2-overlap` and `pp2-prefill`, at the same speed.
+- **Measured, not adopted** ([PERFORMANCE](docs/PERFORMANCE.md#patches-0094-0099-tf_flashnext_gdn_wy-2026-11-30)):
+  prefill +3.5% (`tp2-overlap`) and +10-11% (`pp2-prefill`), but one stream decodes 5% slower over 16 prompts. Each
+  round costs the same; the changed prompt state accepts 4.8% fewer drafted tokens a round.
+
 ## Unreleased: patches 0077-0093
 
 - **Engine:** patches 0077-0093 on the same pin, tree `4c9476f45d0d`. They are `fp8/combined-improvements` 1b3ef220d

@@ -6,6 +6,35 @@ peer-to-peer read and write OK, 38.9 GiB/s each way), 2x Xeon 6520P, driver 620.
 `Qwen/Qwen3.8-Flash-Next-FP8@7fb48d70`, `--tp 2`, ranks on 127.0.0.1, each under
 `numactl --cpunodebind=0 --preferred=0`.
 
+## Patches 0094-0099: `TF_FLASHNEXT_GDN_WY` (2026-11-30)
+
+- **Host:** 2x RTX PRO 6000 Blackwell Server Edition (600 W, driver 580.178.04), both ranks on NUMA node 0,
+  `NCCL_P2P_LEVEL=SYS`, FP8 checkpoint, prompt cache off (`--prompt-cache-gib 0`) except where noted.
+- **Builds:** A is 0093 (`4c9476f45d0d`), B is 0099 (`0d156205b726`) with `TF_FLASHNEXT_GDN_WY=1`. Order A B B A
+  for each profile. Cold prompts: medians of 7 (8K) and 5 (32K). Decode: 256 greedy tokens.
+- **Switch off:** 0099 serves 0093's tokens. Cold 8K `e1dfcdac`, 32K `ddadf33e`, the code and chat samples
+  `34a79c2f` / `5baed2c0` at `tp2-overlap` and `pp2-prefill`, at 0093's speed.
+- **Switch on:** one set of hashes at `tp2-overlap`, `pp2-prefill` and `tp2-fast` (cold 8K `c4093a19`, 32K
+  `85e59488`). MMLU 91.5 / HumanEval 90.0 against A's 92.0 / 90.0 (`tp2-overlap`, `--no-thinking`). With the cache
+  on, a repeated 8K prompt resumes at 8,128 tokens with the cold hash.
+
+| tok/s, mean of each pair | `tp2-overlap` A | B | | `pp2-prefill` A | B | |
+| --- | --- | --- | --- | --- | --- | --- |
+| cold 8K | 8,857 | 9,170 | +3.5% | 8,429 | 9,381 | +11.3% |
+| cold 32K | 8,861 | 9,213 | +4.0% | 12,620 | 13,864 | +9.9% |
+| 16 prompts alone, geomean | 243.9 | 231.1 | -5.2% | 211.0 | 200.3 | -5.1% |
+| 16 prompts at once | 570.0 | 556.8 | -2.3% | 516.6 | 522.8 | +1.2% |
+| code x16 (one prompt) | 808.7 | 831.9 | +2.9% | 1,049.1 | 1,157.3 | +10.3% |
+| chat x16 (one prompt) | 635.6 | 644.4 | +1.4% | 1,028.5 | 988.3 | -3.9% |
+
+- **Where it goes:** at a cold 8K prompt, rank 0's DeltaNet chain takes 77.0 ms with the switch against 276.5 ms
+  (`fn_gdn_chain_split_h8`). At `tp2-overlap` the pass shrinks only 926.6 to 888.6 ms: the chain ran mostly under
+  the other half's expert exchange. `pp2-prefill` has no overlap and gains more.
+- **Decode:** no decode, verify or replay pass takes the WY form, and a round's DeltaNet launch costs the same (5.00
+  against 5.08 us). Over the 16 prompts the round gap is unchanged (x1.002) and the tokens a round fall to x0.952:
+  the prompt state's bits differ (within the WY contract's relative L2 0.03), the greedy replies change, and they
+  accept fewer drafted tokens. 11 of 16 prompts decode slower, by up to 57% on one.
+
 ## Patches 0077-0093 (2026-11-26)
 
 - **Host:** a rented host with 2x RTX PRO 6000 Blackwell Workstation Edition (600 W, one NUMA node, topology NODE,

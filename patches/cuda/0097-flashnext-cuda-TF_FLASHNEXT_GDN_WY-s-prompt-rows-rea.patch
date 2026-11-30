@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jay Leaton <58495321+jayleaton@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:44:52 +0000
+Subject: [PATCH 97/99] flashnext cuda: TF_FLASHNEXT_GDN_WY's prompt rows reach
+ rank 1
+
+Rank 1 ran each forwarded pass with hooks.prompt unset, so under the switch a prompt pass of
+fewer than 64 rows took WY on rank 0 and fn_gdn_front and the rows chain on rank 1: at --tp 2
+the two halves of a short prompt's heads took different forms, and at --pp 2 rank 1's layers
+did. With the switch set, rank 0's forward frame now carries bit 9 (its rows are a prompt's)
+and rank 1 reads it as Hooks.wy_prompt, which only the WY form's every-prompt-pass rule reads.
+Decode, verify and rollback windows never set either flag and keep the base kernels.
+Unset, the frame and rank 1's hooks are as before.
+---
+ zig/src/families/flashnext/cuda_batch.zig       | 2 +-
+ zig/src/families/flashnext/cuda_batch_state.zig | 2 ++
+ zig/src/families/flashnext/cuda_rank_engine.zig | 8 ++++----
+ 3 files changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/zig/src/families/flashnext/cuda_batch.zig b/zig/src/families/flashnext/cuda_batch.zig
+index 1f1f596..6a0abf5 100644
+--- a/zig/src/families/flashnext/cuda_batch.zig
++++ b/zig/src/families/flashnext/cuda_batch.zig
+@@ -271,7 +271,7 @@ pub fn Pass(comptime Tri: type) type {
+                 try self.copy(keep.hist, self.seq.conv[li].ptr, (gdn.taps - 1) * cd * 2);
+             }
+             // every row's conv, norms and gates, the recurrence, then the gated norm: the one-block chain's bits
+-            const fused = self.lanes.len == 0 and (n >= 64 or (self.k.forms.gdn_wy and self.hooks.prompt) or marks.inPass(self)) and self.k.forms.gdn_fused;
++            const fused = self.lanes.len == 0 and (n >= 64 or (self.k.forms.gdn_wy and (self.hooks.prompt or self.hooks.wy_prompt)) or marks.inPass(self)) and self.k.forms.gdn_fused;
+             const cuts = try marks.cuts(self, li, fused);
+             if (fused and keep.log != 0) return error.UnexpectedTensor;
+             if (fused) {
+diff --git a/zig/src/families/flashnext/cuda_batch_state.zig b/zig/src/families/flashnext/cuda_batch_state.zig
+index abcf1d2..cb0cd6d 100644
+--- a/zig/src/families/flashnext/cuda_batch_state.zig
++++ b/zig/src/families/flashnext/cuda_batch_state.zig
+@@ -149,6 +149,8 @@ pub const Hooks = struct {
+     moe_add: ?MoeAdd = null,
+     /// The rows are prompt tokens (a fill), not a decode or verify window.
+     prompt: bool = false,
++    /// Rank 1 at --tp 2 or --pp 2: rank 0's word that its rows are a prompt's, for TF_FLASHNEXT_GDN_WY alone.
++    wy_prompt: bool = false,
+     /// The last row's scores also in seq.logits (a sync, a vocab-row copy); drafted windows' draws read device rows.
+     host_logits: bool = true,
+     /// Prompt cache marks inside this pass (TF_FLASHNEXT_KEEP_INPASS): each one's states go to its kept state's buffer.
+diff --git a/zig/src/families/flashnext/cuda_rank_engine.zig b/zig/src/families/flashnext/cuda_rank_engine.zig
+index 94fd3d7..f147b06 100644
+--- a/zig/src/families/flashnext/cuda_rank_engine.zig
++++ b/zig/src/families/flashnext/cuda_rank_engine.zig
+@@ -243,7 +243,7 @@ pub const Session = struct {
+         if (ids.len == 0 or ids.len > wire.max_payload / 4 or q.fed + ids.len > q.cap or hooks.keep != null or hooks.logits == .all) return error.UnsupportedRankOperation;
+         try tokenIds(ids);
+         const always = s.rows != null and @import("cuda_batch_hop.zig").always(hooks);
+-        const flags = @backingInt(hooks.logits) | @as(u32, @intFromBool(always)) << 8;
++        const flags = @backingInt(hooks.logits) | @as(u32, @intFromBool(always)) << 8 | @as(u32, @intFromBool(hooks.prompt and s.engine.batch_k.forms.gdn_wy)) << 9;
+         const h = try s.post(.{ .kind = .forward, .object = q.rank_id, .bytes = @intCast(ids.len * 4), .flags = flags }, std.mem.sliceAsBytes(ids));
+         errdefer s.poison();
+         try s.engine.forward(Tri, tri, q, ids, hooks);
+@@ -395,7 +395,7 @@ pub const Session = struct {
+                 defer s.gpa.free(ids);
+                 for (ids, 0..) |*v, i| v.* = std.mem.readInt(u32, payload[i * 4 ..][0..4], .little);
+                 try tokenIds(ids);
+-                try s.engine.forward(Tri, tri, q, ids, .{ .logits = @fromBackingInt(@intCast(h.flags & 0xff)), .stage = .{ .back = h.flags & 0x100 != 0 } });
++                try s.engine.forward(Tri, tri, q, ids, .{ .logits = @fromBackingInt(@intCast(h.flags & 0xff)), .stage = .{ .back = h.flags & 0x100 != 0 }, .wy_prompt = h.flags & 0x200 != 0 });
+             },
+             .round => {
+                 var seqs: [32]*prompt.Seq = undefined;
+@@ -497,7 +497,7 @@ pub fn shape(h: wire.Header) !void {
+     switch (h.kind) {
+         .create => if (h.object == 0 or h.arg == 0 or h.arg > prompt.max_tokens or h.bytes != 0 or h.flags != 0) return error.BadRankFrame,
+         .media => if (h.object == 0 or h.arg == 0 or h.arg > prompt.max_tokens or h.flags != 0 or h.bytes == 0 or h.bytes % 12 != 0 or h.bytes / 12 > 64) return error.BadRankFrame,
+-        .forward => if (h.object == 0 or h.arg != 0 or h.bytes == 0 or h.bytes % 4 != 0 or (h.flags & ~@as(u32, 0x100) != @backingInt(prompt.batch.Logits.last) and h.flags & ~@as(u32, 0x100) != @backingInt(prompt.batch.Logits.none))) return error.BadRankFrame,
++        .forward => if (h.object == 0 or h.arg != 0 or h.bytes == 0 or h.bytes % 4 != 0 or (h.flags & ~@as(u32, 0x300) != @backingInt(prompt.batch.Logits.last) and h.flags & ~@as(u32, 0x300) != @backingInt(prompt.batch.Logits.none))) return error.BadRankFrame,
+         .verify => if (h.object == 0 or h.arg != 0 or h.flags > 1 or h.bytes == 0 or h.bytes % 4 != 0 or h.bytes / 4 > mtp.max_rows) return error.BadRankFrame,
+         .keep => if (h.object == 0 or h.arg == 0 or h.arg > mtp.max_rows or h.bytes != 0 or h.flags != 0) return error.BadRankFrame,
+         .verify_many => if (h.object != 0 or h.flags > 1 or h.arg == 0 or h.arg > verify_rows.max_windows or h.bytes < 16 * h.arg or h.bytes > verify_rows.max_bytes) return error.BadRankFrame,
+@@ -535,7 +535,7 @@ test "rank identity binds checkpoint, config, index, program and execution setti
+ test "rank operations refuse invalid geometry and unsupported hooks before execution" {
+     try shape(.{ .kind = .create, .object = 1, .arg = 4096 });
+     try shape(.{ .kind = .forward, .object = 1, .bytes = 4 });
+-    try shape(.{ .kind = .forward, .object = 1, .bytes = 4, .flags = 0x100 | @as(u32, @backingInt(prompt.batch.Logits.none)) });
++    try shape(.{ .kind = .forward, .object = 1, .bytes = 4, .flags = 0x300 | @as(u32, @backingInt(prompt.batch.Logits.none)) });
+     try shape(.{ .kind = .round, .bytes = 24 });
+     try shape(.{ .kind = .verify, .object = 1, .bytes = mtp.max_rows * 4 });
+     try shape(.{ .kind = .verify, .object = 1, .bytes = 4, .flags = 1 }); // the split head's best rows

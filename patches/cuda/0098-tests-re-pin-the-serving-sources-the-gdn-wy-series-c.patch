@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jay Leaton <58495321+jayleaton@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:44:52 +0000
+Subject: [PATCH 98/99] tests: re-pin the serving sources the gdn-wy series
+ changed
+
+---
+ zig/tests/fixtures/gradient-serving.tsv | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/zig/tests/fixtures/gradient-serving.tsv b/zig/tests/fixtures/gradient-serving.tsv
+index 9a60053..b6f361f 100644
+--- a/zig/tests/fixtures/gradient-serving.tsv
++++ b/zig/tests/fixtures/gradient-serving.tsv
+@@ -116,8 +116,8 @@ zig/src/cuda/triton.zig	256323865c6a4676b8b75aae9e32d2d9732cf2623efedb9462cf6f95
+ zig/src/cuda/vit.zig	72c4301251f50d0f25907f0d8ad03a943281b234c506a455e413627a3ffe09c0	raw
+ zig/src/families/flashnext/cuda_argmax.zig	399a83890cd2fa5d30fdfb43aeb784890559856a2073e5bc1d08ee7f460fb26d	raw	argmax moved from cuda_prompt.zig unchanged
+ zig/src/families/flashnext/cuda_attn.zig	99dfe79f919a8599490f1cdba0bec20d6e73ccbeafe26d5848419a465fdfa0d0	raw
+-zig/src/families/flashnext/cuda_batch.zig	3319942bdc562cf20310e252edecabda120c55c67f0dc142813381aede6f0383	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default; #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset); gdn-wy series
+-zig/src/families/flashnext/cuda_batch_state.zig	7e940f58ec4ecba11a657983375e3cfec7492989c6246f037759b8051ce70129	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows
++zig/src/families/flashnext/cuda_batch.zig	4e56a0098641ffe3a30f5b8c02701c76d41dcf15ef799ec676f61335faf01b85	raw	main 42ff6c510f (disk states keyed by the resolved prompt passes; serving unchanged); #XXXX: the scratch test's ceiling restated at the 3,072-row default; #3413 (TF_FLASHNEXT_READOUT_FUSED's prompt read-out; unchanged when unset); gdn-wy series
++zig/src/families/flashnext/cuda_batch_state.zig	daef3beae49fc5d46186b34c2525b1ef4d4ab98ccf461f8c9647f55ce2f23eb9	raw	y and moe_f32 take one spare row for a --tp 2 prompt pass's padded rank block; replies unchanged; #XXXX: the default prompt chunk is 3,072 rows; gdn-wy series
+ zig/src/families/flashnext/cuda_batch_steps.zig	b22be30cd2ef635d57d0a588a07c7a7469afb5731d8f695bab1dcbc5a2df92eb	raw	the chunk's steps moved from cuda_batch.zig; opt-in TF_FLASHNEXT_PROMPT_OVERLAP waits on the side stream; default serving unchanged
+ zig/src/families/flashnext/cuda_collective.zig	793d89e979fd6445bf9ae5b4e9b1503f4322ea9022b7eedf34ce816082570c57	raw	adds sumBlock, the in-place FP32 reduce-scatter with sum's peer check, deadline and abort; no served change on its own; collectives on a blocking split of the nonblocking communicator on one host, on the nonblocking communicator across hosts; NCCL_RUNTIME_CONNECT=0 when unset on one host; the same collectives and sums, replies unchanged; #2980
+ zig/src/families/flashnext/cuda_compare_main.zig	ade014dfec88f0b386076cdc093ea20710d7bf36c33ff566ca2caf472064695b	raw	main dfd9ac5ef4 (#2585: the TF_FLASHNEXT_* startup check), c274b45cc1 (the check through the flashnext module)
+@@ -161,7 +161,7 @@ zig/src/families/flashnext/cuda_prompt_main.zig	2543cd166dc80cd97b1ca1ce930a6150
+ zig/src/families/flashnext/cuda_prompt_step.zig	e04030fb4a4fdb8780704a1bc0b5ba4b786159ab08a927fe32a636a893129d0c	raw
+ zig/src/families/flashnext/cuda_prompt_wt.zig	712eecd6796349dbd0cb0aa1c17465082a27c383c7b849410b252fd74907f709	raw	#3467: after load a shard drops its page cache except the n-gram ranges, and the sweep reaches nested shards; tensors and replies are unchanged; #3413 (an affine read-out refuses TF_FLASHNEXT_READOUT_FUSED; unchanged when unset)
+ zig/src/families/flashnext/cuda_qmm.zig	6d035feb053691cc9750a369c86a5463d41ed942764ad85b861bb628c106dccf	raw
+-zig/src/families/flashnext/cuda_rank_engine.zig	575ebbf4656d8a064a9e1945527a3a12a54a2879f56d2dbfe0f2e51d3014d102	raw
++zig/src/families/flashnext/cuda_rank_engine.zig	864138bace69cb76623f94de1e2b81be60ec420cb70d8ed3b0cb53e8ab11b97b	raw	gdn-wy series
+ zig/src/families/flashnext/cuda_rank_media.zig	e5c268c8cf257934bb49fe401ba6213ea8b108258bbfd4d06edb990d568c3c2b	raw
+ zig/src/families/flashnext/cuda_rank_memory.zig	50cb33e3f704f7e5c78e6a5cc5ef3b4a985f718569a4dfa4b3c2829c6f600acc	raw	F6: block-FP8 routed experts (Qwen's FP8 release) load a rank's whole experts and are admitted at --tp 2; the NVFP4 and affine paths keep their bytes
+ zig/src/families/flashnext/cuda_rank_wire.zig	53b83cfe5c3cc801ced0cad16e8214fd9f97b342558b992a20b3817df18a9e9a	raw	Link.oneHost: whether both ranks share a host, from the link's two addresses; a control-link wait polls with a 50 us timeout for its first 50 ms, then blocks; how the host waits only, replies unchanged
